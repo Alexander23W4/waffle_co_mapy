@@ -1,0 +1,47 @@
+/robot_0/slam_toolbox:
+  ros__parameters:
+    mode: mapping
+    # topic 使用节点的命名空间，TF frame 必须显式带上机器人名称。
+    scan_topic: scan_filtered
+    map_name: map
+    map_frame: robot_0/map
+    odom_frame: robot_0/odom
+    base_frame: robot_0/base_footprint
+
+    # 栅格边长单位为米，时间参数单位为秒。最大量程由 launch 与仿真同步。
+    resolution: 0.05
+    min_laser_range: 0.12
+    map_update_interval: 1.0
+    transform_publish_period: 0.05
+    transform_timeout: 0.2
+    tf_buffer_duration: 30.0
+    throttle_scans: 1
+    minimum_time_interval: 0.15
+    minimum_travel_distance: 0.10
+    minimum_travel_heading: 0.10
+    check_min_dist_and_heading_precisely: true
+    use_scan_matching: true
+    do_loop_closing: true
+    # 按当前时间重发 TF，避免雷达过滤与 SLAM 互相等待。
+    restamp_tf: true
+    # 重复走廊中限制角度搜索和远处错误回环。
+    use_scan_barycenter: false
+    correlation_search_space_dimension: 0.20
+    coarse_search_angle_offset: 0.05236
+    coarse_angle_resolution: 0.008727
+    use_response_expansion: false
+    loop_search_maximum_distance: 1.0
+    loop_search_space_dimension: 2.0
+    loop_match_minimum_response_coarse: 0.55
+    loop_match_minimum_response_fine: 0.65
+    min_pass_through: 0
+    occupancy_threshold: 0.1
+    enable_interactive_mode: false
+    use_map_saver: false
+
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None

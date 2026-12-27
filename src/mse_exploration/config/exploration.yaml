@@ -1,0 +1,15 @@
+/goal_assigner:
+  ros__parameters:
+    # 学生实验配置。任务范围为 [xmin, ymin, xmax, ymax]，单位米。
+    exploration_bounds: [-12.8, -12.4, 11.85, 12.7]
+    # 三车连续停稳且没有任务的仿真秒数。
+    finish_hold: 15.0
+    # 仅用于实验结束时判断结果是否达标。
+    min_coverage: 0.95
+    experiment_timeout: 1200.0
+    goal_separation: 1.5
+    # 以下为单个导航任务的超时和失败重试参数。
+    goal_timeout: 60.0
+    progress_timeout: 32.0
+    progress_distance: 0.15
+    failure_limit: 3

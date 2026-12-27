@@ -1,0 +1,5 @@
+<library path="mse_peer_layer">
+  <class type="mse_traffic::PeerLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Nearby teammates in the current costmap frame.</description>
+  </class>
+</library>

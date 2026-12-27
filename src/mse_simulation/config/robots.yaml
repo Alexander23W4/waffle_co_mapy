@@ -1,0 +1,6 @@
+# 顺序对应 robot_0、robot_1、robot_2。x/y 单位为米，yaw 单位为弧度。
+# Gazebo 生成位置、world → robot_n/map 和 RViz 配色从同一份配置读取。
+robots:
+  - {x: -0.5, y: -0.5, yaw: 0.0, rgb: [48, 211, 185]}
+  - {x:  0.5, y: -0.5, yaw: 0.0, rgb: [255, 158, 56]}
+  - {x:  0.0, y:  0.5, yaw: 0.0, rgb: [123, 159, 255]}

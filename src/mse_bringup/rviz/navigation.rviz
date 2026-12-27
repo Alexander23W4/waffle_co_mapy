@@ -1,0 +1,131 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+    Expanded:
+      - /Current View1
+Visualization Manager:
+  Global Options:
+    Fixed Frame: world
+    Background Color: 32; 37; 46
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 40
+      Color: 125; 143; 160
+    - Class: rviz_default_plugins/Map
+      Name: SLAM Map
+      Enabled: true
+      Draw Behind: true
+      Alpha: 0.85
+      Color Scheme: map
+      Topic:
+        Value: /robot_0/map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+      Update Topic:
+        Value: /robot_0/map_updates
+      Use Timestamp: false
+    - Class: rviz_default_plugins/Map
+      Name: Global costmap
+      Enabled: false
+      Alpha: 0.45
+      Color Scheme: costmap
+      Topic:
+        Value: /robot_0/global_costmap/costmap
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+      Update Topic:
+        Value: /robot_0/global_costmap/costmap_updates
+    - Class: rviz_default_plugins/Map
+      Name: Local costmap
+      Enabled: false
+      Alpha: 0.45
+      Color Scheme: costmap
+      Topic:
+        Value: /robot_0/local_costmap/costmap
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+      Update Topic:
+        Value: /robot_0/local_costmap/costmap_updates
+    - Class: rviz_default_plugins/Path
+      Name: NavFn path
+      Enabled: true
+      Color: 39; 112; 248
+      Line Style: Billboards
+      Line Width: 0.052
+      Pose Style: None
+      Topic:
+        Value: /robot_0/plan
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Path
+      Name: DWB trajectory
+      Enabled: true
+      Color: 249; 111; 23
+      Line Style: Billboards
+      Line Width: 0.035
+      Pose Style: None
+      Topic:
+        Value: /robot_0/local_plan
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/RobotModel
+      Name: Waffle Pi
+      Enabled: true
+      TF Prefix: robot_0
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_0/robot_description
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        Depth: 1
+    - Class: rviz_default_plugins/LaserScan
+      Name: Laser
+      Enabled: true
+      Topic:
+        Value: /robot_0/scan
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+      Style: Squares
+      Size (m): 0.055
+      Color Transformer: FlatColor
+      Color: 62; 227; 198
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Scale: 40
+      Target Frame: world
+      X: 0
+      Y: 0
+    Saved:
+      - Class: rviz_default_plugins/TopDownOrtho
+        Name: Overview
+        Scale: 18
+        Target Frame: <Fixed Frame>
+        X: 0
+        Y: 0
+Window Geometry:
+  Width: 1240
+  Height: 760
+  Hide Left Dock: false
+  Hide Right Dock: false
