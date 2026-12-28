@@ -36,8 +36,13 @@ def route_next(name, position):
     if not route:
         return None
     i = _route_progress[name]
+    if i >= len(route):
+        return None
     while i < len(route) - 1 and dist(position, route[i]) < ROUTE_REACHED:
         i += 1
+    if i == len(route) - 1 and dist(position, route[i]) < ROUTE_REACHED:
+        _route_progress[name] = len(route)
+        return None
     _route_progress[name] = i
     return route[i]
 
@@ -181,6 +186,35 @@ def select_points(grid, robots, candidates, busy):
     names = [name for name, targets in candidates.items() if targets]
     if not names:
         return {}
+    # Prefer goals in a narrow forward corridor. Other robots wait while a
+    # guided goal is available, avoiding long cross-map assignments.
+    chosen = {}
+    reserved_targets = list(busy.values())
+    for name in names:
+        pos = robots[name]['position']
+        waypoint = route_next(name, pos)
+        if waypoint is None:
+            continue
+        dx, dy = waypoint[0] - pos[0], waypoint[1] - pos[1]
+        length = max(0.001, sqrt(dx * dx + dy * dy))
+        ux, uy = dx / length, dy / length
+        options = []
+        for target in candidates[name]:
+            tx, ty = target.point[0] - pos[0], target.point[1] - pos[1]
+            forward = tx * ux + ty * uy
+            sideways = abs(tx * uy - ty * ux)
+            if not (0.6 <= forward <= min(length + 0.45, 2.8) and sideways <= 0.8):
+                continue
+            if any(dist(target.point, other.point) < 1.5 or
+                   dist(target.frontier, other.frontier) < 1.5 for other in reserved_targets):
+                continue
+            options.append((abs(forward - min(length, ROUTE_LOOKAHEAD)) + 2 * sideways, target))
+        if options:
+            target = min(options, key=lambda item: item[0])[1]
+            chosen[name] = target
+            reserved_targets.append(target)
+    if chosen or busy:
+        return chosen
     stride, walls, free, unknown = planning_grid(grid)
     cell_size = stride * grid.resolution
     angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)[:, None]
@@ -255,3 +289,4 @@ def select_points(grid, robots, candidates, busy):
             best_score = score
             best = dict(zip((name for name, _ in selected), targets))
     return best
+
