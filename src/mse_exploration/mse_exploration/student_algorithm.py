@@ -215,6 +215,10 @@ def select_points(grid, robots, candidates, busy):
             reserved_targets.append(target)
     if chosen or busy:
         return chosen
+    # Completed routes remain parked; only unfinished vehicles may recover.
+    names = [name for name in names if _route_progress.get(name, 0) < len(ROUTES.get(name, []))]
+    if not names:
+        return {}
     stride, walls, free, unknown = planning_grid(grid)
     cell_size = stride * grid.resolution
     angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)[:, None]
