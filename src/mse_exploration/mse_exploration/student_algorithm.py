@@ -47,17 +47,33 @@ def find_points(grid, robots, bounds):
     near_wall = cv2.dilate((cells >= 50).astype('uint8'), disk(0.30))
     edge = ((cells == 0) & (near_unknown > 0) & (near_wall == 0)).astype('uint8')
 
-    # 每段边界选一个最靠近中心的实际边界格。
+    # 长边界的两端可能通向不同走廊。每段保留中心和相距足够远的观测点。
     count, labels, _, centers = cv2.connectedComponentsWithStats(cv2.dilate(edge, disk(0.05)))
-    points = []
+    component_points = []
+    min_spacing = (1.8 / res) ** 2
     for label in range(1, count):
         rows, cols = np.nonzero((labels == label) & (edge > 0))
         if len(rows) * res < 0.35:
             continue
         cx, cy = centers[label]
-        i = np.argmin((cols - cx)**2 + (rows - cy)**2)
-        points.append(grid.world(int(cols[i]), int(rows[i])))
-    return points
+        index = int(np.argmin((cols - cx)**2 + (rows - cy)**2))
+        spacing = np.full(rows.shape, np.inf)
+        points = []
+        for _ in range(4):
+            point = grid.world(int(cols[index]), int(rows[index]))
+            if (bounds is None or
+                    bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]):
+                points.append(point)
+            spacing = np.minimum(spacing, (cols - cols[index])**2 + (rows - rows[index])**2)
+            index = int(np.argmax(spacing))
+            if spacing[index] < min_spacing:
+                break
+        if points:
+            component_points.append((len(rows), points))
+
+    # 给不同的边界各留一个候选，再补较长边界的备选落点。
+    component_points.sort(key=lambda item: item[0], reverse=True)
+    return [points[i] for i in range(4) for _, points in component_points if i < len(points)][:36]
 
 
 def planning_grid(grid):
@@ -148,15 +164,9 @@ def select_points(grid, robots, candidates, busy):
                                            max(1, round(4.0 / cell_size)))
         return views[point]
 
-    all_points = {cell(target.point) for name in names for target in candidates[name]}
     reserved = 0
-    nearby_peers = {}
-    for name, target in busy.items():
-        point = cell(target.point)
-        reserved |= view(point)
-        finish_cost = (robots[name]['distance']
-                       + dist(robots[name]['position'], target.point))
-        nearby_peers[name] = (finish_cost, route_distances(free, point, all_points))
+    for target in busy.values():
+        reserved |= view(cell(target.point))
 
     options = []
     for name in names:
@@ -169,14 +179,6 @@ def select_points(grid, robots, candidates, busy):
             path = paths.get(point)
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
-            # 已在目标附近执行任务的车辆更适合继续该片区域。
-            if cost > 7.0 and any(
-                point in peer_paths
-                and peer_paths[point] * cell_size + 4.0 < cost
-                and finish_cost + peer_paths[point] * cell_size < travelled + cost
-                for finish_cost, peer_paths in nearby_peers.values()
-            ):
-                continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
             # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
