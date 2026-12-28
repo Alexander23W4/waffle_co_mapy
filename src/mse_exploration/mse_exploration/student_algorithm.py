@@ -4,6 +4,7 @@
 position、distance（累计里程）和 busy。可以自行增加辅助函数、类及常量。
 """
 
+from itertools import combinations, product
 from math import dist
 
 import cv2
@@ -49,15 +50,31 @@ def select_points(grid, robots, candidates, busy):
     target.point 为实际导航落点，target.distance 为本车到落点的直线距离。
     busy 是正在执行的 {机器人名称: 目标对象}。robots[name]['distance'] 为累计里程。
     """
-    # 最近距离优先。每次取剩余车与目标中距离最短的一对。
-    pairs = [(name, target) for name, targets in candidates.items() for target in targets]
-    selected = {}
-    for name, target in sorted(pairs, key=lambda pair: pair[1].distance):
-        if name in selected:
+    # 每台车最多取八个近候选。三台车含空选项，最多检查 9³ 种组合。
+    names = [name for name, targets in candidates.items() if targets]
+    options = [
+        [None, *sorted(candidates[name], key=lambda target: target.distance)[:8]]
+        for name in names
+    ]
+    projected = {name: robot['distance'] for name, robot in robots.items()}
+    for name, target in busy.items():
+        projected[name] += dist(robots[name]['position'], target.point)
+
+    best_key = None
+    best_selection = {}
+    for assignment in product(*options):
+        selected = {name: target for name, target in zip(names, assignment)
+                    if target is not None}
+        if best_key is not None and len(selected) < -best_key[0]:
             continue
-        # 已在执行的任务由平台预先过滤。这里避开本轮刚为其他车选中的点。
-        if any(dist(target.point, other.point) < 1.5 or
-               dist(target.frontier, other.frontier) < 1.5 for other in selected.values()):
+        if any(dist(a.point, b.point) < 1.5 or dist(a.frontier, b.frontier) < 1.5
+               for a, b in combinations(selected.values(), 2)):
             continue
-        selected[name] = target
-    return selected
+        loads = projected.copy()
+        for name, target in selected.items():
+            loads[name] += target.distance
+        # 优先让更多车推进，再尽量缩小最大的预计里程。
+        key = (-len(selected), max(loads.values(), default=0.0), sum(loads.values()))
+        if best_key is None or key < best_key:
+            best_key, best_selection = key, selected
+    return best_selection
