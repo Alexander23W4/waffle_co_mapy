@@ -1,0 +1,125 @@
+name: Exploration benchmark
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/mse_exploration/mse_exploration/student_algorithm.py'
+      - '.github/workflows/exploration-benchmark.yml'
+  workflow_dispatch:
+    inputs:
+      trials:
+        description: Number of independent trials
+        type: choice
+        options: ['1', '3']
+        default: '3'
+
+permissions:
+  contents: read
+
+jobs:
+  simulate:
+    name: Simulation ${{ matrix.trial }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base-noble
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.trials == '1' && '[1]') || '[1,2,3]') }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      ROS_LOCALHOST_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies and record environment
+        run: |
+          mkdir -p benchmark
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake python3-colcon-common-extensions python3-rosdep \
+            libboost-serialization-dev libboost-thread-dev libgl1-mesa-dri \
+            libegl-mesa0 ros-jazzy-ros-gz
+          test -s /etc/ros/rosdep/sources.list.d/20-default.list || rosdep init
+          rosdep update --rosdistro jazzy
+          DEBIAN_FRONTEND=noninteractive rosdep install --from-paths src \
+            --ignore-src --rosdistro jazzy -y
+          source /opt/ros/jazzy/setup.bash
+          {
+            printf 'Commit: %s\n' "$GITHUB_SHA"
+            cat /etc/os-release
+            uname -smr
+            nproc
+            gz sim --versions
+            dpkg-query -W
+          } > benchmark/environment.txt
+      - name: Build workspace
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --symlink-install --parallel-workers 2 \
+            --cmake-args -DBUILD_TESTING=OFF 2>&1 | tee benchmark/build.log
+      - name: Run original three-robot scenario
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          export ROS_LOG_DIR="$PWD/benchmark/ros-log"
+          timeout --signal=INT --kill-after=30s 52m ros2 launch mse_bringup exploration.launch.py \
+            gui:=false use_rviz:=false results_dir:="$PWD/benchmark/results" \
+            > benchmark/launch.log 2>&1 &
+          simulation=$!
+          cleanup() {
+            kill -INT "$simulation" 2>/dev/null || true
+            wait "$simulation" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ros2 run mse_exploration check_exploration --until-finished --timeout 3000 \
+            2>&1 | tee benchmark/check.log
+      - name: Report official result
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path("benchmark/results")
+          finished = sorted(root.glob("*/finished_*/summary.json"))
+          timed_out = sorted(root.glob("*/timed_out_*/summary.json"))
+          report = ["### Exploration benchmark", "", f"Commit: {os.environ['GITHUB_SHA']}"]
+          terminal = finished + timed_out
+          if len(terminal) == 1:
+              record = json.loads(terminal[0].read_text())
+              result = record["evaluation"]
+              report += [
+                  f"- Outcome: {record['kind']}",
+                  f"- Qualified: {result['qualified']}",
+                  f"- Coverage fraction: {record['coverage']}",
+                  f"- Maximum distance (m): {result['max_distance']}",
+                  f"- Official score (m): {result['score']}",
+              ]
+              for name, stats in record["robots"].items():
+                  report.append(f"- {name}: {stats['distance']:.3f} m, "
+                                f"{stats['succeeded']} succeeded, {stats['failed']} failed, "
+                                f"{stats['cancelled']} cancelled")
+              Path("benchmark/score.json").write_text(json.dumps(record, indent=2))
+          else:
+              report.append(f"- Expected one terminal summary, found {len(terminal)}.")
+          summary = "\n".join(report) + "\n"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+              output.write(summary)
+          if len(terminal) != 1:
+              raise SystemExit(1)
+          PY
+      - name: Upload benchmark records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exploration-${{ github.sha }}-trial-${{ matrix.trial }}
+          path: benchmark/
+          if-no-files-found: ignore
+          retention-days: 14
