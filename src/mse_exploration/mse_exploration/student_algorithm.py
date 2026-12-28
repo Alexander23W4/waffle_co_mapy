@@ -13,7 +13,7 @@ import numpy as np
 
 
 def coverage_is_sufficient(grid, bounds):
-    """在任务范围内保留 1.5 个百分点的覆盖率余量。"""
+    """在任务范围内保留 0.8 个百分点的覆盖率余量。"""
     if bounds is None or abs(grid.yaw) > 1e-6:
         return False
     left, bottom, right, top = bounds
@@ -23,7 +23,7 @@ def coverage_is_sufficient(grid, bounds):
     x = round((left - grid.x) / resolution)
     y = round((bottom - grid.y) / resolution)
     cells = grid.cells[max(0, y):max(0, y + height), max(0, x):max(0, x + width)]
-    return np.count_nonzero(cells >= 0) >= 0.965 * width * height
+    return np.count_nonzero(cells >= 0) >= 0.958 * width * height
 
 
 def find_points(grid, robots, bounds):
@@ -47,33 +47,17 @@ def find_points(grid, robots, bounds):
     near_wall = cv2.dilate((cells >= 50).astype('uint8'), disk(0.30))
     edge = ((cells == 0) & (near_unknown > 0) & (near_wall == 0)).astype('uint8')
 
-    # 长边界的两端可能通向不同走廊。每段保留中心和相距足够远的观测点。
+    # 每段边界选一个最靠近中心的实际边界格。
     count, labels, _, centers = cv2.connectedComponentsWithStats(cv2.dilate(edge, disk(0.05)))
-    component_points = []
-    min_spacing = (1.8 / res) ** 2
+    points = []
     for label in range(1, count):
         rows, cols = np.nonzero((labels == label) & (edge > 0))
         if len(rows) * res < 0.35:
             continue
         cx, cy = centers[label]
-        index = int(np.argmin((cols - cx)**2 + (rows - cy)**2))
-        spacing = np.full(rows.shape, np.inf)
-        points = []
-        for _ in range(4):
-            point = grid.world(int(cols[index]), int(rows[index]))
-            if (bounds is None or
-                    bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]):
-                points.append(point)
-            spacing = np.minimum(spacing, (cols - cols[index])**2 + (rows - rows[index])**2)
-            index = int(np.argmax(spacing))
-            if spacing[index] < min_spacing:
-                break
-        if points:
-            component_points.append((len(rows), points))
-
-    # 给不同的边界各留一个候选，再补较长边界的备选落点。
-    component_points.sort(key=lambda item: item[0], reverse=True)
-    return [points[i] for i in range(4) for _, points in component_points if i < len(points)][:36]
+        i = np.argmin((cols - cx)**2 + (rows - cy)**2)
+        points.append(grid.world(int(cols[i]), int(rows[i])))
+    return points
 
 
 def planning_grid(grid):
@@ -179,6 +163,10 @@ def select_points(grid, robots, candidates, busy):
             path = paths.get(point)
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
+            # 其他车仍在扩大地图时，先等它们带回观测再决定是否走长程。
+            # 全队空闲时继续正常选点，避免在覆盖未达标时一起等待。
+            if busy and cost >= 6.0 and travelled + cost > 39.0:
+                continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
             # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
