@@ -12,6 +12,11 @@ import cv2
 import numpy as np
 
 
+LATE_MILEAGE = 36.0
+LATE_TRIP_BUDGET = 39.4
+LATE_BALANCE_SCALE = 3.1
+
+
 def coverage_is_sufficient(grid, bounds):
     """按任务范围检查未四舍五入的覆盖率是否已达 95%。"""
     if bounds is None or abs(grid.yaw) > 1e-6:
@@ -154,6 +159,8 @@ def select_points(grid, robots, candidates, busy):
         reserved |= view(cell(target.point))
         current_loads[name] += dist(robots[name]['position'], target.point)
     current_peak = max(current_loads.values())
+    late = max(robot['distance'] for robot in robots.values()) >= LATE_MILEAGE
+    balance_scale = LATE_BALANCE_SCALE if late else 8.0
 
     options = []
     for name in names:
@@ -167,7 +174,7 @@ def select_points(grid, robots, candidates, busy):
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
             # 有其他车在探索时，高里程车辆可以等一轮后再决定是否出发。
-            if busy and travelled + cost > 39.5:
+            if busy and travelled + cost > LATE_TRIP_BUDGET:
                 continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
@@ -194,7 +201,7 @@ def select_points(grid, robots, candidates, busy):
             score += utility
             loads[name] += cost
         added_peak = max(loads.values()) - current_peak
-        score /= (1.0 + added_peak / 8.0) ** 0.75
+        score /= (1.0 + added_peak / balance_scale) ** 0.75
         # 同一未知区可被多车同时看见。奖励新增覆盖，压低重复探索的组合。
         score *= ((union.bit_count() + 2) / (total_gain + 2)) ** 0.8
         if score > best_score:
