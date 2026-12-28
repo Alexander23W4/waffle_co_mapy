@@ -12,9 +12,9 @@ import cv2
 import numpy as np
 
 
-LATE_MILEAGE = 36.0
-LATE_TRIP_BUDGET = 39.4
-LATE_BALANCE_SCALE = 3.1
+LATE_MILEAGE = 33.5
+LATE_TRIP_BUDGET = 37.0
+LATE_BALANCE_SCALE = 2.2
 
 
 def coverage_is_sufficient(grid, bounds):
