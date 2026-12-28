@@ -13,7 +13,7 @@ import numpy as np
 
 
 def coverage_is_sufficient(grid, bounds):
-    """在任务范围内保留 0.8 个百分点的覆盖率余量。"""
+    """在任务范围内保留 1.5 个百分点的覆盖率余量。"""
     if bounds is None or abs(grid.yaw) > 1e-6:
         return False
     left, bottom, right, top = bounds
@@ -23,7 +23,7 @@ def coverage_is_sufficient(grid, bounds):
     x = round((left - grid.x) / resolution)
     y = round((bottom - grid.y) / resolution)
     cells = grid.cells[max(0, y):max(0, y + height), max(0, x):max(0, x + width)]
-    return np.count_nonzero(cells >= 0) >= 0.958 * width * height
+    return np.count_nonzero(cells >= 0) >= 0.965 * width * height
 
 
 def find_points(grid, robots, bounds):
@@ -163,10 +163,6 @@ def select_points(grid, robots, candidates, busy):
             path = paths.get(point)
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
-            # 其他车仍在扩大地图时，先等它们带回观测再决定是否走长程。
-            # 全队空闲时继续正常选点，避免在覆盖未达标时一起等待。
-            if busy and cost >= 6.0 and travelled + cost > 39.0:
-                continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
             # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
