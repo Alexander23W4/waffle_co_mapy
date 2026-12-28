@@ -34,6 +34,12 @@ jobs:
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+      # Each separately launched ROS process can need its own DDS participant index.
+      CYCLONEDDS_URI: >-
+        <CycloneDDS><Domain Id="any"><Discovery>
+        <ParticipantIndex>auto</ParticipantIndex>
+        <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+        </Discovery></Domain></CycloneDDS>
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies and record environment
