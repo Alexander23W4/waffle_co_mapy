@@ -33,7 +33,7 @@ jobs:
         shell: bash
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
-      ROS_LOCALHOST_ONLY: '1'
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies and record environment
@@ -43,7 +43,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential cmake python3-colcon-common-extensions python3-rosdep \
             libboost-serialization-dev libboost-thread-dev libgl1-mesa-dri \
-            libegl-mesa0 ros-jazzy-ros-gz
+            libegl-mesa0 ros-jazzy-ros-gz ros-jazzy-rmw-cyclonedds-cpp
           test -s /etc/ros/rosdep/sources.list.d/20-default.list || rosdep init
           rosdep update --rosdistro jazzy
           DEBIAN_FRONTEND=noninteractive rosdep install --from-paths src \
