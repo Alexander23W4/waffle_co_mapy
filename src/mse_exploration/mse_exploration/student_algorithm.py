@@ -4,7 +4,9 @@
 position、distance（累计里程）和 busy。可以自行增加辅助函数、类及常量。
 """
 
-from math import dist
+from heapq import heappop, heappush
+from itertools import combinations, product
+from math import dist, sqrt
 
 import cv2
 import numpy as np
@@ -58,22 +60,134 @@ def find_points(grid, robots, bounds):
     return points
 
 
-def select_points(grid, robots, candidates, busy):
-    """返回 {机器人名称: 该车候选列表中的目标对象}，可以只给部分空闲车分配。
+def planning_grid(grid):
+    """把已观测地图聚合为约 25 cm 的栅格，保留细墙。"""
+    stride = max(1, round(0.25 / grid.resolution))
+    rows, cols = grid.cells.shape
+    padded = np.pad(grid.cells, ((0, -rows % stride), (0, -cols % stride)),
+                    constant_values=-1)
+    blocks = padded.reshape(padded.shape[0] // stride, stride,
+                            padded.shape[1] // stride, stride)
+    walls = np.any(blocks >= 50, axis=(1, 3))
+    free = ~walls & (np.mean(blocks == 0, axis=(1, 3)) >= 0.25)
+    unknown = ~walls & (np.mean(blocks < 0, axis=(1, 3)) >= 0.5)
+    return stride, walls, free, unknown
 
-    candidates[name] 是平台筛选后的目标列表。target.frontier 为探索点，
-    target.point 为实际导航落点，target.distance 为本车到落点的直线距离。
-    busy 是正在执行的 {机器人名称: 目标对象}。robots[name]['distance'] 为累计里程。
-    """
-    # 最近距离优先。每次取剩余车与目标中距离最短的一对。
-    pairs = [(name, target) for name, targets in candidates.items() for target in targets]
-    selected = {}
-    for name, target in sorted(pairs, key=lambda pair: pair[1].distance):
-        if name in selected:
+
+def route_distances(walkable, origin, destinations):
+    """用一次有界搜索估计各落点的绕墙距离，单位为粗栅格。"""
+    rows, cols = walkable.shape
+
+    def inside(x, y):
+        return 0 <= x < cols and 0 <= y < rows
+
+    if not inside(*origin):
+        return {}
+    remaining = {point for point in destinations if inside(*point)}
+    reached = {}
+    costs = {origin: 0.0}
+    queue = [(0.0, *origin)]
+    straight = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    diagonal = ((1, 1), (-1, 1), (1, -1), (-1, -1))
+    while queue and remaining:
+        cost, x, y = heappop(queue)
+        if cost != costs[x, y]:
             continue
-        # 已在执行的任务由平台预先过滤。这里避开本轮刚为其他车选中的点。
-        if any(dist(target.point, other.point) < 1.5 or
-               dist(target.frontier, other.frontier) < 1.5 for other in selected.values()):
+        if (x, y) in remaining:
+            reached[x, y] = cost
+            remaining.remove((x, y))
+        for dx, dy in straight + diagonal:
+            nx, ny = x + dx, y + dy
+            if not inside(nx, ny) or not walkable[ny, nx]:
+                continue
+            if dx and dy and not (walkable[y, nx] and walkable[ny, x]):
+                continue
+            next_cost = cost + (sqrt(2) if dx and dy else 1.0)
+            if next_cost < costs.get((nx, ny), float('inf')):
+                costs[nx, ny] = next_cost
+                heappush(queue, (next_cost, nx, ny))
+    return reached
+
+
+def visible_unknown(origin, walls, unknown, offsets, unknown_limit):
+    """估计候选落点能看到的未知栅格。墙面挡住视线，未知深处限制探测距离。"""
+    rows, cols = unknown.shape
+    x = origin[0] + offsets[0]
+    y = origin[1] + offsets[1]
+    inside = (x >= 0) & (x < cols) & (y >= 0) & (y < rows)
+    xc = np.clip(x, 0, cols - 1)
+    yc = np.clip(y, 0, rows - 1)
+    unseen = unknown[yc, xc]
+    clear = np.logical_and.accumulate(inside & ~walls[yc, xc], axis=1)
+    near = np.cumsum(unseen, axis=1) <= unknown_limit
+    mask = np.zeros(unknown.size, dtype=np.uint8)
+    mask[(yc * cols + xc)[clear & near & unseen]] = 1
+    return int.from_bytes(np.packbits(mask, bitorder='little').tobytes(), 'little')
+
+
+def select_points(grid, robots, candidates, busy):
+    """联合选择预计新增覆盖互补、路径较短的原始候选对象。"""
+    names = [name for name, targets in candidates.items() if targets]
+    if not names:
+        return {}
+    stride, walls, free, unknown = planning_grid(grid)
+    cell_size = stride * grid.resolution
+    angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)[:, None]
+    steps = np.arange(1, max(2, round(9.0 / cell_size)) + 1)
+    offsets = tuple(np.rint(axis(angles) * steps).astype(int) for axis in (np.cos, np.sin))
+
+    def cell(point):
+        col, row = grid.index(point)
+        return col // stride, row // stride
+
+    views = {}
+
+    def view(point):
+        if point not in views:
+            views[point] = visible_unknown(point, walls, unknown, offsets,
+                                           max(1, round(4.0 / cell_size)))
+        return views[point]
+
+    reserved = 0
+    for target in busy.values():
+        reserved |= view(cell(target.point))
+
+    options = []
+    for name in names:
+        nearby = sorted(candidates[name], key=lambda target: target.distance)[:18]
+        points = [cell(target.point) for target in nearby]
+        paths = route_distances(free, cell(robots[name]['position']), points)
+        travelled = robots[name]['distance']
+        ranked = []
+        for target, point in zip(nearby, points):
+            path = paths.get(point)
+            cost = (2.4 * target.distance if path is None
+                    else max(target.distance, path * cell_size))
+            fresh = view(point) & ~reserved
+            gain = fresh.bit_count()
+            # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
+            utility = (gain + 2) ** 0.68 / (1.5 + cost + 0.25 * travelled) ** 0.85
+            ranked.append((target, fresh, gain, utility))
+        ranked.sort(key=lambda item: item[3], reverse=True)
+        options.append([None, *ranked[:5]])
+
+    best_score = 0.0
+    best = {}
+    for assignment in product(*options):
+        selected = [(name, item) for name, item in zip(names, assignment) if item is not None]
+        targets = [item[0] for _, item in selected]
+        if any(dist(a.point, b.point) < 1.5 or dist(a.frontier, b.frontier) < 1.5
+               for a, b in combinations(targets, 2)):
             continue
-        selected[name] = target
-    return selected
+        union = 0
+        total_gain = score = 0.0
+        for _, (_, fresh, gain, utility) in selected:
+            union |= fresh
+            total_gain += gain
+            score += utility
+        # 同一未知区可被多车同时看见。奖励新增覆盖，压低重复探索的组合。
+        score *= ((union.bit_count() + 2) / (total_gain + 2)) ** 0.8
+        if score > best_score:
+            best_score = score
+            best = dict(zip((name for name, _ in selected), targets))
+    return best
