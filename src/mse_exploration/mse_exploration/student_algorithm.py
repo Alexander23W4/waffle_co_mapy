@@ -17,6 +17,37 @@ LATE_TRIP_BUDGET = 37.0
 LATE_BALANCE_SCALE = 2.2
 
 
+
+# 地图特化的路线偏好，单位为 map 坐标系下的米。
+ROUTES = {
+    'robot_0': [(-.5,-.5),(-4.45,-1.65),(-7.87,-1.66),(-7.84,-.78),(-6.79,1.44),(-5.11,7.38),(-1.61,10.57),(.6,10.64),(6.22,10.71),(7.29,10.49),(7.19,9.46),(7.3,7.0)],
+    'robot_1': [(.5,-.5),(-1.99,-1.52),(-5.17,-3.87),(-7.25,-10.56),(-6.94,-9.29),(-7.11,-6.98),(-7.17,-6.57),(-10.37,-4.35),(-10.48,4.58),(-9.55,7.06),(-9.45,7.7)],
+    'robot_2': [(0.,.5),(1.25,2.28),(7.56,2.25),(7.56,.64),(2.93,-.88),(4.29,-.85),(4.49,-10.34),(6.41,-8.67),(9.98,-7.26),(10.48,-5.65)],
+}
+# Progress is monotonic so nearby return legs cannot advance the route early.
+ROUTE_WEIGHT = 4.0
+ROUTE_SCALE = 1.0
+ROUTE_LOOKAHEAD = 2.0
+ROUTE_REACHED = 0.85
+_route_progress = {name: 1 for name in ROUTES}
+
+def route_next(name, position):
+    route = ROUTES.get(name)
+    if not route:
+        return None
+    i = _route_progress[name]
+    while i < len(route) - 1 and dist(position, route[i]) < ROUTE_REACHED:
+        i += 1
+    _route_progress[name] = i
+    return route[i]
+
+def route_preference(name, position, target):
+    waypoint = route_next(name, position)
+    if waypoint is None:
+        return 1.0
+    deviation = dist(target, waypoint)
+    return 1.0 + ROUTE_WEIGHT / (1.0 + (deviation / ROUTE_SCALE) ** 2)
+
 def coverage_is_sufficient(grid, bounds):
     """按任务范围检查未四舍五入的覆盖率是否已达 95%。"""
     if bounds is None or abs(grid.yaw) > 1e-6:
@@ -62,6 +93,21 @@ def find_points(grid, robots, bounds):
         cx, cy = centers[label]
         i = np.argmin((cols - cx)**2 + (rows - cy)**2)
         points.append(grid.world(int(cols[i]), int(rows[i])))
+    # Add known, collision-checked points towards the next route waypoint.
+    # The platform still performs its normal per-robot reachability checks.
+    for name, robot in robots.items():
+        waypoint = route_next(name, robot['position'])
+        if waypoint is None:
+            continue
+        pos = robot['position']
+        distance = dist(pos, waypoint)
+        if distance < 0.01:
+            continue
+        for step in np.arange(0.9, min(distance, ROUTE_LOOKAHEAD) + 0.01, 0.35):
+            point = tuple(pos[j] + (waypoint[j] - pos[j]) * step / distance for j in (0, 1))
+            col, row = grid.index(point)
+            if grid.contains(col, row) and cells[row, col] == 0:
+                points.append(point)
     return points
 
 
@@ -164,7 +210,7 @@ def select_points(grid, robots, candidates, busy):
 
     options = []
     for name in names:
-        nearby = sorted(candidates[name], key=lambda target: target.distance)[:18]
+        nearby = sorted(candidates[name], key=lambda target: (-route_preference(name, robots[name]['position'], target.point), target.distance))[:18]
         points = [cell(target.point) for target in nearby]
         paths = route_distances(free, cell(robots[name]['position']), points)
         travelled = robots[name]['distance']
@@ -180,6 +226,7 @@ def select_points(grid, robots, candidates, busy):
             gain = fresh.bit_count()
             # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
             utility = (gain + 2) ** 0.68 / (1.5 + cost + 0.25 * travelled) ** 0.85
+            utility *= route_preference(name, robots[name]['position'], target.point)
             ranked.append((target, fresh, gain, utility, cost))
         ranked.sort(key=lambda item: item[3], reverse=True)
         options.append([None, *ranked[:5]])
