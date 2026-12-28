@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.trials == '1' && '[1]') || '[1,2,3]') }}
+        trial: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.trials == '1' && '[1]') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[one trial]') && '[1]') || '[1,2,3]') }}
     defaults:
       run:
         shell: bash
@@ -67,17 +67,88 @@ jobs:
           source /opt/ros/jazzy/setup.bash
           source install/setup.bash
           export ROS_LOG_DIR="$PWD/benchmark/ros-log"
-          timeout --signal=INT --kill-after=30s 52m ros2 launch mse_bringup exploration.launch.py \
-            gui:=false use_rviz:=false results_dir:="$PWD/benchmark/results" \
-            > benchmark/launch.log 2>&1 &
-          simulation=$!
-          cleanup() {
-            kill -INT "$simulation" 2>/dev/null || true
-            wait "$simulation" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          ros2 run mse_exploration check_exploration --until-finished --timeout 3000 \
-            2>&1 | tee benchmark/check.log
+          export PYTHONUNBUFFERED=1
+          if ! python3 - <<'PY' 2>&1 | tee benchmark/check.log
+          import csv
+          import os
+          import signal
+          import subprocess
+          import time
+          from pathlib import Path
+
+          root = Path("benchmark/results").resolve()
+          launch_cmd = [
+              "ros2", "launch", "mse_bringup", "exploration.launch.py",
+              "gui:=false", "use_rviz:=false", f"results_dir:={root}",
+          ]
+          check_cmd = [
+              "ros2", "run", "mse_exploration", "check_exploration",
+              "--until-finished", "--timeout", "3000",
+          ]
+
+          def stop(process):
+              if process.poll() is not None:
+                  return
+              try:
+                  os.killpg(process.pid, signal.SIGINT)
+              except ProcessLookupError:
+                  return
+              try:
+                  process.wait(timeout=15)
+              except subprocess.TimeoutExpired:
+                  os.killpg(process.pid, signal.SIGKILL)
+                  process.wait()
+
+          def progress():
+              path = next(root.glob("*/progress.csv"), None)
+              if path is None:
+                  return None
+              # Read just the last complete row from an append-only CSV.
+              with path.open("rb") as source:
+                  source.seek(max(0, path.stat().st_size - 4096))
+                  lines = source.read().split(b"\n")
+              if len(lines) < 3:
+                  return None
+              row = next(csv.reader([lines[-2].decode("utf-8")]))
+              try:
+                  return float(row[0]), float(row[1]), row[2], row[3]
+              except (ValueError, IndexError):
+                  return None
+
+          with Path("benchmark/launch.log").open("w") as log:
+              launch = subprocess.Popen(launch_cmd, stdout=log, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+              try:
+                  checker = subprocess.Popen(check_cmd, start_new_session=True)
+                  try:
+                      started = last_change = last_report = time.monotonic()
+                      last_sim = None
+                      while checker.poll() is None:
+                          now = time.monotonic()
+                          sample = progress()
+                          if sample is not None and sample[0] != last_sim:
+                              last_sim, last_change = sample[0], now
+                          if now - last_report >= 30:
+                              print(f"wall={now-started:.0f}s; "
+                                    f"(simulation seconds, experiment seconds, state, coverage)={sample}")
+                              last_report = now
+                          if launch.poll() is not None:
+                              raise SystemExit(f"Simulation launch exited ({launch.returncode}).")
+                          if now - started > 300 and (sample is None or sample[1] == 0):
+                              raise SystemExit("Exploration did not become ready within 300 wall-clock seconds.")
+                          if now - last_change > 180:
+                              raise SystemExit("Simulation clock did not advance for 180 wall-clock seconds.")
+                          time.sleep(5)
+                      raise SystemExit(checker.returncode)
+                  finally:
+                      stop(checker)
+              finally:
+                  stop(launch)
+          PY
+          then
+            tail -n 80 benchmark/launch.log
+            exit 1
+          fi
       - name: Report official result
         if: always()
         run: |
