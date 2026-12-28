@@ -148,9 +148,15 @@ def select_points(grid, robots, candidates, busy):
                                            max(1, round(4.0 / cell_size)))
         return views[point]
 
+    all_points = {cell(target.point) for name in names for target in candidates[name]}
     reserved = 0
-    for target in busy.values():
-        reserved |= view(cell(target.point))
+    nearby_peers = {}
+    for name, target in busy.items():
+        point = cell(target.point)
+        reserved |= view(point)
+        finish_cost = (robots[name]['distance']
+                       + dist(robots[name]['position'], target.point))
+        nearby_peers[name] = (finish_cost, route_distances(free, point, all_points))
 
     options = []
     for name in names:
@@ -163,6 +169,14 @@ def select_points(grid, robots, candidates, busy):
             path = paths.get(point)
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
+            # 已在目标附近执行任务的车辆更适合继续该片区域。
+            if cost > 7.0 and any(
+                point in peer_paths
+                and peer_paths[point] * cell_size + 4.0 < cost
+                and finish_cost + peer_paths[point] * cell_size < travelled + cost
+                for finish_cost, peer_paths in nearby_peers.values()
+            ):
+                continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
             # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
