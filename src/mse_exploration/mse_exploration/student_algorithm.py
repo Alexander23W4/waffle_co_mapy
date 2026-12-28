@@ -149,8 +149,11 @@ def select_points(grid, robots, candidates, busy):
         return views[point]
 
     reserved = 0
-    for target in busy.values():
+    current_loads = {name: robot['distance'] for name, robot in robots.items()}
+    for name, target in busy.items():
         reserved |= view(cell(target.point))
+        current_loads[name] += dist(robots[name]['position'], target.point)
+    current_peak = max(current_loads.values())
 
     options = []
     for name in names:
@@ -163,11 +166,14 @@ def select_points(grid, robots, candidates, busy):
             path = paths.get(point)
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
+            # 在途任务仍会增加里程。其余车辆先避免把当前上限抬高太多。
+            if busy and cost >= 6.0 and travelled + cost > max(40.0, current_peak + 4.0):
+                continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
             # 大片未知区能消除更多后续目标，同时给低里程车辆留出接力机会。
             utility = (gain + 2) ** 0.68 / (1.5 + cost + 0.25 * travelled) ** 0.85
-            ranked.append((target, fresh, gain, utility))
+            ranked.append((target, fresh, gain, utility, cost))
         ranked.sort(key=lambda item: item[3], reverse=True)
         options.append([None, *ranked[:5]])
 
@@ -181,10 +187,14 @@ def select_points(grid, robots, candidates, busy):
             continue
         union = 0
         total_gain = score = 0.0
-        for _, (_, fresh, gain, utility) in selected:
+        loads = current_loads.copy()
+        for name, (_, fresh, gain, utility, cost) in selected:
             union |= fresh
             total_gain += gain
             score += utility
+            loads[name] += cost
+        added_peak = max(loads.values()) - current_peak
+        score /= (1.0 + added_peak / 8.0) ** 0.75
         # 同一未知区可被多车同时看见。奖励新增覆盖，压低重复探索的组合。
         score *= ((union.bit_count() + 2) / (total_gain + 2)) ** 0.8
         if score > best_score:
