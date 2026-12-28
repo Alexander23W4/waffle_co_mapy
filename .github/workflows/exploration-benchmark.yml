@@ -51,7 +51,15 @@ jobs:
             libboost-serialization-dev libboost-thread-dev libgl1-mesa-dri \
             libegl-mesa0 ros-jazzy-ros-gz ros-jazzy-rmw-cyclonedds-cpp
           test -s /etc/ros/rosdep/sources.list.d/20-default.list || rosdep init
-          rosdep update --rosdistro jazzy
+          for attempt in 1 2 3; do
+            if rosdep update --rosdistro jazzy; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
           DEBIAN_FRONTEND=noninteractive rosdep install --from-paths src \
             --ignore-src --rosdistro jazzy -y
           source /opt/ros/jazzy/setup.bash
