@@ -166,8 +166,8 @@ def select_points(grid, robots, candidates, busy):
             path = paths.get(point)
             cost = (2.4 * target.distance if path is None
                     else max(target.distance, path * cell_size))
-            # 在途任务仍会增加里程。其余车辆先避免把当前上限抬高太多。
-            if busy and cost >= 6.0 and travelled + cost > max(40.0, current_peak + 4.0):
+            # 有其他车在探索时，高里程车辆可以等一轮后再决定是否出发。
+            if busy and travelled + cost > 39.5:
                 continue
             fresh = view(point) & ~reserved
             gain = fresh.bit_count()
