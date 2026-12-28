@@ -13,7 +13,7 @@ import numpy as np
 
 
 def coverage_is_sufficient(grid, bounds):
-    """在任务范围内保留 1.5 个百分点的覆盖率余量。"""
+    """按任务范围检查未四舍五入的覆盖率是否已达 95%。"""
     if bounds is None or abs(grid.yaw) > 1e-6:
         return False
     left, bottom, right, top = bounds
@@ -23,7 +23,7 @@ def coverage_is_sufficient(grid, bounds):
     x = round((left - grid.x) / resolution)
     y = round((bottom - grid.y) / resolution)
     cells = grid.cells[max(0, y):max(0, y + height), max(0, x):max(0, x + width)]
-    return np.count_nonzero(cells >= 0) >= 0.965 * width * height
+    return np.count_nonzero(cells >= 0) / (width * height) >= 0.95
 
 
 def find_points(grid, robots, bounds):
